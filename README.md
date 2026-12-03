@@ -1,4 +1,4 @@
-﻿# YMH219-ImageClassifier
+# YMH219-ImageClassifier
 
 ML.NET ve transfer öğrenme (MobileNetV2) kullanılarak geliştirilmiş C# Windows Forms (.NET) meyve görüntü sınıflandırma uygulamasıdır. Seçilen meyve görselini PictureBox üzerinde gösterir, sınıfı tahmin eder ve güven skorunu (%) ekrana yazar.
 
@@ -37,7 +37,7 @@ ML.NET ve transfer öğrenme (MobileNetV2) kullanılarak geliştirilmiş C# Wind
 
 ## Veri Seti ve Eğitim Ortamı Detayları
 - Kategoriler: elma, muz, portakal (her kategori ayrı alt klasörde)
-- Kategori Başına Görsel Sayısı: [Örn. her klasörde 20 görsel / toplam 60 görsel]
-- Veri Seti Kaynağı: [Kullandığın veri setinin kaynağı veya bağlantı]
+- Kategori Başına Görsel Sayısı: Elma: 20 görsel, Muz: 20 görsel, Portakal: 20 görsel (Toplam: 60 görsel)
+- Veri Seti Kaynağı: Google Görseller üzerinden toplanan meyve görüntüleri
 - Fiili Eğitim Ortamı: Windows 11, ML.NET varsayılan CPU yürütmesi (13th Gen Intel Core i5-13420H); sistemde NVIDIA GeForce RTX 4050 Laptop GPU mevcut
 - Klasör Düzeni: AnaKlasor/elma, AnaKlasor/muz, AnaKlasor/portakal
