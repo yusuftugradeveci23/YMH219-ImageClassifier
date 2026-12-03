@@ -3,151 +3,139 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Microsoft.ML;
-using Microsoft.ML.Data;
 using Microsoft.ML.Vision;
 
 namespace YMH219_ImageClassifier
 {
     public class ImageData
     {
-        [LoadColumn(0)]
-        public string ImagePath { get; set; } = string.Empty;
-
-        [LoadColumn(1)]
-        public string Label { get; set; } = string.Empty;
-    }
-
-    public class ModelInput
-    {
-        public byte[] Image { get; set; } = Array.Empty<byte>();
-        public uint LabelAsKey { get; set; }
         public string ImagePath { get; set; } = string.Empty;
         public string Label { get; set; } = string.Empty;
-    }
-
-    public class ImagePrediction
-    {
-        [ColumnName("PredictedLabel")]
-        public string PredictedLabel { get; set; } = string.Empty;
-
-        public float[] Score { get; set; } = Array.Empty<float>();
     }
 
     public class ClassificationResult
     {
         public string PredictedLabel { get; set; } = string.Empty;
-        public float Confidence { get; set; }
-        public string ConfidencePercent => $"{Confidence * 100:0.##}%";
+        public float[] Score { get; set; } = Array.Empty<float>();
+        public float Confidence => Score.Length > 0 ? Score.Max() * 100f : 0f;
     }
 
     public class FruitClassifierService
     {
         private readonly MLContext _mlContext;
-        private static readonly string[] SupportedExtensions = { ".jpg", ".jpeg", ".png", ".bmp" };
+        private readonly string _modelPath;
+        private ITransformer? _trainedModel;
+        private PredictionEngine<ImageData, ClassificationResult>? _predictionEngine;
 
-        public FruitClassifierService()
+        private static readonly string[] SupportedExtensions =
         {
-            _mlContext = new MLContext(seed: 1);
+            ".jpg", ".jpeg", ".png", ".bmp"
+        };
+
+        public FruitClassifierService(string modelPath = "fruit_model.zip")
+        {
+            _mlContext = new MLContext(seed: 42);
+            _modelPath = modelPath;
         }
 
-        public void TrainAndSaveModel(string datasetFolderPath, string modelOutputPath)
+        public bool IsModelLoaded => _trainedModel != null || File.Exists(_modelPath);
+
+        public List<ImageData> LoadImagesFromFolder(string rootFolderPath)
         {
-            if (string.IsNullOrWhiteSpace(datasetFolderPath) || !Directory.Exists(datasetFolderPath))
-                throw new DirectoryNotFoundException("Veri seti klasörü bulunamadı.");
+            if (string.IsNullOrWhiteSpace(rootFolderPath) || !Directory.Exists(rootFolderPath))
+            {
+                throw new DirectoryNotFoundException("Seçilen veri klasörü bulunamadı.");
+            }
 
-            if (string.IsNullOrWhiteSpace(modelOutputPath))
-                throw new ArgumentException("Model kayıt yolu boş olamaz.", nameof(modelOutputPath));
+            var images = Directory
+                .EnumerateFiles(rootFolderPath, "*.*", SearchOption.AllDirectories)
+                .Where(file => SupportedExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+                .Select(file =>
+                {
+                    string? parentDir = Path.GetDirectoryName(file);
+                    string label = string.IsNullOrWhiteSpace(parentDir)
+                        ? string.Empty
+                        : Path.GetFileName(parentDir);
 
-            List<ImageData> images = LoadImagesFromDirectory(datasetFolderPath);
+                    return new ImageData
+                    {
+                        ImagePath = file,
+                        Label = label
+                    };
+                })
+                .Where(item => !string.IsNullOrWhiteSpace(item.Label) &&
+                               !string.Equals(item.Label, Path.GetFileName(rootFolderPath), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
             if (images.Count < 3)
-                throw new InvalidOperationException("Eğitim için yeterli görsel bulunamadı. Her meyve klasöründe görsel olduğundan emin olun.");
+            {
+                throw new InvalidOperationException("Eğitim için yeterli sayıda etiketli görüntü bulunamadı (en az 3 görsel gereklidir).");
+            }
 
-            IDataView fullData = _mlContext.Data.LoadFromEnumerable(images);
-            IDataView shuffledData = _mlContext.Data.ShuffleRows(fullData, seed: 1);
+            int distinctCategoryCount = images
+                .Select(x => x.Label)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
 
-            var preprocessingPipeline = _mlContext.Transforms.Conversion
+            if (distinctCategoryCount < 2)
+            {
+                throw new InvalidOperationException("Eğitim için en az 2 farklı kategori (alt klasör) ve etiketli görsel gereklidir.");
+            }
+
+            return images;
+        }
+
+        public void TrainAndSaveModel(string rootFolderPath)
+        {
+            List<ImageData> images = LoadImagesFromFolder(rootFolderPath);
+            IDataView dataView = _mlContext.Data.LoadFromEnumerable(images);
+
+            var options = new ImageClassificationTrainer.Options
+            {
+                FeatureColumnName = "Image",
+                LabelColumnName = "LabelAsKey",
+                Arch = ImageClassificationTrainer.Architecture.MobilenetV2,
+                Epoch = 10,
+                BatchSize = 10,
+                LearningRate = 0.01f
+            };
+
+            var pipeline = _mlContext.Transforms.Conversion
                 .MapValueToKey(outputColumnName: "LabelAsKey", inputColumnName: nameof(ImageData.Label))
                 .Append(_mlContext.Transforms.LoadRawImageBytes(
                     outputColumnName: "Image",
-                    imageFolder: datasetFolderPath,
-                    inputColumnName: nameof(ImageData.ImagePath)));
-
-            IDataView preprocessedData = preprocessingPipeline.Fit(shuffledData).Transform(shuffledData);
-
-            var trainer = _mlContext.MulticlassClassification.Trainers
-                .ImageClassification(new ImageClassificationTrainer.Options
-                {
-                    FeatureColumnName = "Image",
-                    LabelColumnName = "LabelAsKey",
-                    ValidationSet = preprocessedData,
-                    Arch = ImageClassificationTrainer.Architecture.MobilenetV2,
-                    Epoch = 20,
-                    BatchSize = 10,
-                    LearningRate = 0.01f
-                })
+                    imageFolder: null,
+                    inputColumnName: nameof(ImageData.ImagePath)))
+                .Append(_mlContext.MulticlassClassification.Trainers.ImageClassification(options))
                 .Append(_mlContext.Transforms.Conversion.MapKeyToValue(
-                    outputColumnName: "PredictedLabel",
+                    outputColumnName: nameof(ClassificationResult.PredictedLabel),
                     inputColumnName: "PredictedLabel"));
 
-            ITransformer trainedModel = trainer.Fit(preprocessedData);
+            _trainedModel = pipeline.Fit(dataView);
+            _mlContext.Model.Save(_trainedModel, dataView.Schema, _modelPath);
 
-            string? outputDir = Path.GetDirectoryName(modelOutputPath);
-            if (!string.IsNullOrWhiteSpace(outputDir))
-                Directory.CreateDirectory(outputDir);
-
-            _mlContext.Model.Save(trainedModel, preprocessedData.Schema, modelOutputPath);
+            _predictionEngine = _mlContext.Model.CreatePredictionEngine<ImageData, ClassificationResult>(_trainedModel);
         }
 
-        public ClassificationResult PredictImage(string imagePath, string modelPath)
+        public ClassificationResult PredictImage(string imagePath)
         {
             if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
-                throw new FileNotFoundException("Tahmin edilecek görsel dosyası bulunamadı.", imagePath);
-
-            if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
-                throw new FileNotFoundException("Eğitilmiş model dosyası bulunamadı. Önce modeli eğitin.", modelPath);
-
-            ITransformer loadedModel = _mlContext.Model.Load(modelPath, out _);
-            var predictionEngine = _mlContext.Model.CreatePredictionEngine<ModelInput, ImagePrediction>(loadedModel);
-
-            byte[] imageBytes = File.ReadAllBytes(imagePath);
-            var input = new ModelInput
             {
-                Image = imageBytes,
-                ImagePath = imagePath
-            };
-
-            ImagePrediction prediction = predictionEngine.Predict(input);
-            float maxScore = prediction.Score.Length > 0 ? prediction.Score.Max() : 0f;
-
-            return new ClassificationResult
-            {
-                PredictedLabel = prediction.PredictedLabel,
-                Confidence = maxScore
-            };
-        }
-
-        private List<ImageData> LoadImagesFromDirectory(string rootFolder)
-        {
-            var result = new List<ImageData>();
-            string[] subDirectories = Directory.GetDirectories(rootFolder);
-
-            foreach (string subDir in subDirectories)
-            {
-                string labelName = Path.GetFileName(subDir);
-                var files = Directory.GetFiles(subDir)
-                    .Where(f => SupportedExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
-
-                foreach (string file in files)
-                {
-                    result.Add(new ImageData
-                    {
-                        ImagePath = file,
-                        Label = labelName
-                    });
-                }
+                throw new FileNotFoundException("Tahmin edilecek görüntü dosyası bulunamadı.", imagePath);
             }
 
-            return result;
+            if (_predictionEngine == null)
+            {
+                if (!File.Exists(_modelPath))
+                {
+                    throw new InvalidOperationException("Eğitilmiş model bulunamadı. Lütfen önce modeli eğitin.");
+                }
+
+                _trainedModel = _mlContext.Model.Load(_modelPath, out _);
+                _predictionEngine = _mlContext.Model.CreatePredictionEngine<ImageData, ClassificationResult>(_trainedModel);
+            }
+
+            return _predictionEngine.Predict(new ImageData { ImagePath = imagePath });
         }
     }
 }

@@ -34,3 +34,10 @@ ML.NET ve transfer öğrenme (MobileNetV2) kullanılarak geliştirilmiş C# Wind
 ## Öğrenci Bilgileri
 - Ad Soyad: Yusuf Tuğra Deveci
 - Öğrenci Numarası: 250541095
+
+## Veri Seti ve Eğitim Ortamı Detayları
+- Kategoriler: elma, muz, portakal (her kategori ayrı alt klasörde)
+- Kategori Başına Görsel Sayısı: [Örn. her klasörde 20 görsel / toplam 60 görsel]
+- Veri Seti Kaynağı: [Kullandığın veri setinin kaynağı veya bağlantı]
+- Fiili Eğitim Ortamı: Windows 11, ML.NET varsayılan CPU yürütmesi (13th Gen Intel Core i5-13420H); sistemde NVIDIA GeForce RTX 4050 Laptop GPU mevcut
+- Klasör Düzeni: AnaKlasor/elma, AnaKlasor/muz, AnaKlasor/portakal
